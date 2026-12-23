@@ -1,0 +1,22 @@
+[Unit]
+Description=X Operator Persistent Chromium Browser (Xvfb + CDP 127.0.0.1:46360)
+After=network-online.target v2ray.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/x-operator
+Environment=XOP_APP_DIR=/root/x-operator
+Environment=XOP_DISPLAY=:99
+Environment=XOP_CDP_PORT=46360
+Environment=XOP_PROXY_URL=http://127.0.0.1:20172
+Environment=XOP_CHROME_BIN=/root/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome
+ExecStart=/root/x-operator/scripts/start-browser.sh
+Restart=always
+RestartSec=5
+MemoryMax=1200M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

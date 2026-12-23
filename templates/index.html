@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>X 自动化运营看板</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 20px;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .title { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 12px; padding: 3px 9px; border-radius: 999px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel-2);
+    }
+    .badge.dry { color: #fde68a; border-color: #b45309; background: #451a03; }
+    .badge.live { color: #86efac; border-color: #15803d; background: #052e16; }
+    .badge.paused { color: #fecaca; border-color: #b91c1c; background: #450a0a; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 13px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    button.warn { background: #b45309; border-color: #b45309; color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .card .k { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+    .card .v { font-size: 24px; font-weight: 700; }
+    .card .s { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    .sections { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+    @media (max-width: 900px) { .sections { grid-template-columns: 1fr; } }
+    h3 { margin: 0 0 10px 0; font-size: 15px; color: #cbd5e1; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid #1e293b; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .lvl-error { color: #fca5a5; }
+    .lvl-warn { color: #fcd34d; }
+    .lvl-info { color: #cbd5e1; }
+    #toast {
+      margin-bottom: 12px; font-size: 13px; color: #7dd3fc; min-height: 18px;
+    }
+    .truncate { max-width: 340px; white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">
+        <span>X 自动化运营看板</span>
+        <span class="badge mono">@{{ account }}</span>
+        <span id="modeBadge" class="badge {{ 'dry' if dry_run else 'live' }}">
+          {{ '试运行 dry_run' if dry_run else '正式运行 LIVE' }}
+        </span>
+        <span id="pauseBadge" class="badge" style="display:none">已暂停</span>
+        <span class="badge">AI: {{ ai_provider }}</span>
+      </div>
+      <div class="actions">
+        <select id="previewCatSelect" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:13px;">
+          <option value="">预览类型：按策略随机</option>
+        </select>
+        <button id="btnPreview" class="primary">预览文案（不发帖）</button>
+        <button id="btnGenPost">生成并直接发帖</button>
+        <button id="btnPause" class="warn">暂停 / 恢复</button>
+        <button id="btnScan">立即扫通知</button>
+        <button id="btnHealth">浏览器健康检查</button>
+        <button id="btnClearDry">清空试运行记录</button>
+        <button id="btnRefresh">刷新</button>
+      </div>
+    </header>
+
+    <div id="toast"></div>
+
+    <div id="previewCard" class="card" style="display:none; margin-bottom:14px; border-color:#0284c7;">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+        <h3 style="margin:0; color:#7dd3fc;">文案预览（不会发帖）</h3>
+        <div class="actions">
+          <button id="btnPreviewAgain">换角度再来一条</button>
+          <button id="btnPreviewCopy">复制文案</button>
+          <button id="btnPreviewEnqueue" class="warn">确认加入待发队列</button>
+          <button id="btnPreviewClose">关闭</button>
+        </div>
+      </div>
+      <div id="previewText" style="white-space:pre-wrap; font-size:15px; line-height:1.6; background:#0f172a; padding:12px 14px; border-radius:8px; border:1px solid #334155; margin-bottom:10px;"></div>
+      <div id="previewMeta" style="font-size:12px; color:#94a3b8; margin-bottom:8px;"></div>
+      <details style="font-size:12px; color:#94a3b8;">
+        <summary style="cursor:pointer;">查看本次参考的实时快讯标题</summary>
+        <ul id="previewHeadlines" style="margin:8px 0 0 18px; padding:0; line-height:1.6;"></ul>
+      </details>
+    </div>
+
+    <div class="grid">
+      <div class="card"><div class="k">当前粉丝 / 24h 净增</div><div class="v" id="sFollowers">-</div><div class="s" id="sFollowersSub">冷启动门控 &lt; 1000</div></div>
+      <div class="card"><div class="k">今日发帖</div><div class="v" id="sPost">-</div><div class="s" id="sPostSub">上限 {{ limits.posts }}</div></div>
+      <div class="card"><div class="k">今日回复</div><div class="v" id="sReply">-</div><div class="s" id="sReplySub">上限 {{ limits.replies }}</div></div>
+      <div class="card"><div class="k">今日回关</div><div class="v" id="sFollow">-</div><div class="s" id="sFollowSub">上限 {{ limits.follows }} / 停发 {{ limits.daily_total_stop }}</div></div>
+      <div class="card"><div class="k">主动获客评论</div><div class="v" id="sOutbound">-</div><div class="s" id="sOutboundSub">待审草稿 / 今日</div></div>
+      <div class="card"><div class="k">待处理队列</div><div class="v" id="sPending">-</div><div class="s" id="sPendingSub">帖子 / 回复 / 回关</div></div>
+      <div class="card"><div class="k">失败 / 不确定</div><div class="v" id="sErr">-</div><div class="s" id="sErrSub">unknown 不自动重发</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px; border-color:#1d4ed8;">
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0 0 4px 0; color:#93c5fd;">主动获客（冷启动蓝V大流量评论 · 风控优先）</h3>
+          <div id="discSummary" style="font-size:12.5px; color:var(--muted);">加载中...</div>
+        </div>
+        <div class="actions">
+          <button id="btnDiscScan">立即扫种子蓝V</button>
+          <button id="btnDiscToggle" class="warn">暂停/恢复主动获客</button>
+          <button id="btnDiscReset">解除熔断</button>
+        </div>
+      </div>
+      <div id="discDraftWrap" style="overflow-x:auto; margin-bottom:12px;">
+        <table>
+          <thead><tr><th>#</th><th>目标蓝V</th><th>互动</th><th>原帖摘要</th><th>拟发评论（AI）</th><th>审核</th></tr></thead>
+          <tbody id="tblDiscDrafts"></tbody>
+        </table>
+      </div>
+      <div style="border-top:1px solid var(--border); padding-top:10px;">
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px;">
+          <strong style="font-size:12.5px; color:#cbd5e1;">种子蓝V池管理</strong>
+          <span id="seedCountHint" style="font-size:12px; color:var(--muted);">（支持粘贴 @handle 或 x.com 主页链接，空格/逗号/换行分隔，即时生效）</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <input id="newSeedInput" type="text" placeholder="例如：@aleabitoreddit, jukan05 或 https://x.com/dotey" style="flex:1;min-width:260px;background:#0f172a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:12.5px;" />
+          <button id="btnAddSeeds" class="primary">添加种子蓝V</button>
+        </div>
+        <div id="seedChips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px; border-color:#0f766e;">
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0 0 4px 0; color:#5eead4;">效果回流与增长归因（低频只读采集）</h3>
+          <div id="anaMeta" style="font-size:12.5px; color:var(--muted);">等待采集...</div>
+        </div>
+        <div class="actions">
+          <button id="btnAnaCollect" class="primary">立即采集一次快照与指标</button>
+        </div>
+      </div>
+      <div id="followersChart" style="background:#0f172a; border:1px solid #1e293b; border-radius:8px; padding:10px; margin-bottom:12px; min-height:92px; color:var(--muted); font-size:12px;">暂无足够粉丝快照曲线数据</div>
+      <div class="sections" style="margin-bottom:12px;">
+        <div>
+          <div style="font-size:12.5px; color:#cbd5e1; font-weight:600; margin-bottom:6px;">按渠道对比（近 14 天）</div>
+          <table>
+            <thead><tr><th>渠道</th><th>样本</th><th>均曝光</th><th>均赞</th><th>均评</th><th>均藏</th><th>互动率</th></tr></thead>
+            <tbody id="tblAnaChannel"></tbody>
+          </table>
+        </div>
+        <div>
+          <div style="font-size:12.5px; color:#cbd5e1; font-weight:600; margin-bottom:6px;">按文案分类归因（近 14 天）</div>
+          <table>
+            <thead><tr><th>分类</th><th>样本</th><th>均曝光</th><th>均赞</th><th>均评</th><th>均藏</th><th>互动率</th></tr></thead>
+            <tbody id="tblAnaCategory"></tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:12.5px; color:#cbd5e1; font-weight:600; margin-bottom:6px;">Top 表现内容</div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>#</th><th>发布时间</th><th>渠道 / 分类</th><th>曝光</th><th>赞/评/转/藏</th><th>互动率</th><th>内容摘要</th></tr></thead>
+            <tbody id="tblAnaTop"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px; border-color:#a16207;">
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0 0 4px 0; color:#fcd34d;">内置实时市场锦报（本工程独立管理 · 零外部依赖）</h3>
+          <div id="briefSummary" style="font-size:12.5px; color:var(--muted);">加载中...</div>
+        </div>
+        <div class="actions">
+          <button id="btnBriefGen" class="primary">立即生成最新锦报</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>文件</th><th>时段</th><th>年龄</th><th>标题</th><th>操作</th></tr></thead>
+          <tbody id="tblBriefs"></tbody>
+        </table>
+      </div>
+      <details id="briefViewerWrap" style="margin-top:10px; display:none;">
+        <summary id="briefViewerTitle" style="cursor:pointer; color:#fde68a; font-size:12.5px;">查看锦报全文</summary>
+        <pre id="briefViewerBody" style="white-space:pre-wrap; word-break:break-word; font-size:12.5px; line-height:1.6; background:#0f172a; padding:12px; border-radius:8px; border:1px solid #334155; max-height:420px; overflow:auto; margin-top:8px;"></pre>
+      </details>
+    </div>
+
+    <div class="card" style="margin-bottom:14px;">
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px;">
+        <h3 style="margin:0;">文案库与发帖策略</h3>
+        <div class="actions" style="align-items:center;">
+          <label style="font-size:12px;color:var(--muted);">调度选型策略：</label>
+          <select id="selMode" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px;font-size:12.5px;"></select>
+          <button id="btnSaveMode" class="primary">保存策略</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto; margin-bottom:14px;">
+        <table>
+          <thead><tr><th>启用</th><th>分类</th><th>模式</th><th>权重</th><th>保底</th><th>上限</th><th>话题标签（留空不加）</th><th>已用</th><th>素材</th><th>操作</th></tr></thead>
+          <tbody id="tblCats"></tbody>
+        </table>
+      </div>
+      <div style="border-top:1px solid var(--border); padding-top:12px;">
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px;">
+          <strong style="font-size:13px;">文案素材池</strong>
+          <select id="libFilter" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px;">
+            <option value="">全部分类</option>
+          </select>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <select id="newItemCat" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12.5px;"></select>
+          <textarea id="newItemText" rows="2" placeholder="输入一条新文案（保存时会自动去掉 # 话题标签）" style="flex:1;min-width:260px;background:#0f172a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12.5px;"></textarea>
+          <button id="btnAddItem" class="primary">添加到文案库</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>#</th><th>分类</th><th>启用</th><th>使用次数</th><th>文案内容</th><th>操作</th></tr></thead>
+            <tbody id="tblItems"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="sections">
+      <div class="card">
+        <h3>最近帖子与回复</h3>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>#</th><th>发布 / 排期时间</th><th>分类</th><th>状态</th><th>内容</th></tr></thead>
+            <tbody id="tblPosts"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h3>回关队列（仅新粉丝）</h3>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>用户</th><th>状态</th><th>重试</th><th>原因</th></tr></thead>
+            <tbody id="tblFollows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>最近事件流</h3>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>时间</th><th>级别</th><th>分类</th><th>消息</th><th>详情</th></tr></thead>
+          <tbody id="tblEvents"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = window.location.pathname.replace(/\/+$/, "");
+    let isPaused = false;
+
+    function fmtTime(ts) {
+      if (!ts) return "-";
+      return new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false });
+    }
+    function esc(s) {
+      const d = document.createElement("div");
+      d.textContent = s == null ? "" : String(s);
+      return d.innerHTML;
+    }
+    function toast(msg) {
+      document.getElementById("toast").textContent = msg;
+    }
+    async function api(path, opts = {}) {
+      const res = await fetch(`${API_BASE}${path}`, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+    async function refresh() {
+      try {
+        const d = await api("/api/status");
+        const s = d.stats;
+        isPaused = !!s.paused;
+        document.getElementById("pauseBadge").style.display = isPaused ? "inline-block" : "none";
+        document.getElementById("pauseBadge").className = "badge paused";
+        document.getElementById("btnPause").textContent = isPaused ? "恢复调度" : "暂停调度";
+
+        const fCount = s.followers_count;
+        const fDelta = s.followers_delta_24h;
+        const dStr = fDelta == null ? "" : (fDelta >= 0 ? ` (+${fDelta})` : ` (${fDelta})`);
+        document.getElementById("sFollowers").textContent = fCount == null ? "待采集" : `${fCount}${dStr}`;
+        document.getElementById("sFollowersSub").textContent = s.followers_captured_at
+          ? `快照: ${fmtTime(s.followers_captured_at)}`
+          : "尚无快照（主动获客自动关闭）";
+        document.getElementById("sPost").textContent = `${s.posts_today_posted} (试:${s.posts_today_dry_run})`;
+        document.getElementById("sReply").textContent = `${s.replies_today_posted} (试:${s.replies_today_dry_run})`;
+        document.getElementById("sFollow").textContent = `${s.follows_today_followed} (试:${s.follows_today_dry_run})`;
+        document.getElementById("sOutbound").textContent = `${s.outbound_drafts || 0} / ${s.outbound_today_posted || 0}`;
+        document.getElementById("sOutboundSub").textContent = `上限 ${d.limits.discovery || 5} | 试:${s.outbound_today_dry_run || 0}`;
+        document.getElementById("sPending").textContent = `${s.pending_posts} / ${s.pending_replies} / ${s.pending_follows}`;
+        document.getElementById("sErr").textContent = `${s.failed_posts} / ${s.unknown_posts}`;
+
+        const postsHtml = d.posts.map(p => {
+          let label = p.kind;
+          let meta = {};
+          try {
+            meta = JSON.parse(p.meta || "{}");
+            if (p.kind === "post" && (meta.category_name || meta.category_slug)) {
+              label = meta.category_name || meta.category_slug;
+            } else if (p.kind === "reply" && meta.channel === "outbound_discovery") {
+              label = "主动获客评论";
+            }
+          } catch (_) {}
+          const fmtShort = ts => ts
+            ? new Date(ts * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
+            : "-";
+          const timeLabel = p.posted_at
+            ? `已发 ${fmtShort(p.posted_at)}`
+            : (p.scheduled_at ? `排期 ${fmtShort(p.scheduled_at)}` : `创建 ${fmtShort(p.created_at)}`);
+          const contentText = p.text || (meta.generate_on_publish ? "（到点实时联网生成，确保最新）" : p.note);
+          return `<tr><td class="mono">${p.id}</td><td class="mono" style="white-space:nowrap;font-size:11.5px;color:#94a3b8">${esc(timeLabel)}</td><td>${esc(label)}</td><td class="mono">${esc(p.status)}</td><td class="truncate">${esc(contentText)}</td></tr>`;
+        }).join("");
+        document.getElementById("tblPosts").innerHTML = postsHtml || `<tr><td colspan="5" style="color:#64748b">暂无记录</td></tr>`;
+
+        const followsHtml = d.follows.map(f =>
+          `<tr><td class="mono">@${esc(f.username)}</td><td class="mono">${esc(f.status)}</td><td>${f.attempts}</td><td class="truncate">${esc(f.reason)}</td></tr>`
+        ).join("");
+        document.getElementById("tblFollows").innerHTML = followsHtml || `<tr><td colspan="4" style="color:#64748b">暂无记录</td></tr>`;
+
+        const eventsHtml = d.events.map(e =>
+          `<tr class="lvl-${esc(e.level)}"><td class="mono">${fmtTime(e.created_at)}</td><td class="mono">${esc(e.level)}</td><td class="mono">${esc(e.category)}</td><td>${esc(e.message)}</td><td class="truncate">${esc(e.detail)}</td></tr>`
+        ).join("");
+        document.getElementById("tblEvents").innerHTML = eventsHtml || `<tr><td colspan="5" style="color:#64748b">暂无事件</td></tr>`;
+      } catch (err) {
+        toast("刷新失败：" + err.message);
+      }
+    }
+
+    document.getElementById("btnRefresh").onclick = () => { refresh(); toast("已刷新"); };
+    document.getElementById("btnPause").onclick = async () => {
+      try {
+        const r = await api("/api/pause", { method: "POST", body: JSON.stringify({ paused: !isPaused }) });
+        toast(r.paused ? "已暂停调度器" : "已恢复调度器");
+        await refresh();
+      } catch (e) { toast("操作失败：" + e.message); }
+    };
+    document.getElementById("btnScan").onclick = async () => {
+      toast("正在扫描通知...");
+      try {
+        const r = await api("/api/scan", { method: "POST" });
+        toast(JSON.stringify(r));
+        await refresh();
+      } catch (e) { toast("扫描失败：" + e.message); }
+    };
+    let lastPreview = null;
+    let previewHistory = [];
+    let cachedCats = [];
+
+    async function loadLibrary() {
+      try {
+        const filterSlug = document.getElementById("libFilter").value || "";
+        const d = await api(`/api/library${filterSlug ? "?category=" + encodeURIComponent(filterSlug) : ""}`);
+        cachedCats = d.categories || [];
+        const catMap = Object.fromEntries(cachedCats.map(c => [c.slug, c.name]));
+
+        // Populate selectors while preserving current selection
+        const pvSel = document.getElementById("previewCatSelect");
+        const pvVal = pvSel.value;
+        pvSel.innerHTML = `<option value="">预览类型：按策略随机</option>` +
+          cachedCats.map(c => `<option value="${esc(c.slug)}">预览：${esc(c.name)}</option>`).join("");
+        pvSel.value = pvVal;
+
+        const modeSel = document.getElementById("selMode");
+        modeSel.innerHTML =
+          `<option value="random_weighted">智能加权随机（保底+上限）</option>` +
+          `<option value="round_robin">按分类轮流</option>` +
+          cachedCats.map(c => `<option value="single:${esc(c.slug)}">固定只发：${esc(c.name)}</option>`).join("");
+        modeSel.value = d.selection_mode || "random_weighted";
+
+        const libFilter = document.getElementById("libFilter");
+        const lfVal = libFilter.value;
+        libFilter.innerHTML = `<option value="">全部分类</option>` +
+          cachedCats.map(c => `<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join("");
+        libFilter.value = lfVal;
+
+        const newItemCat = document.getElementById("newItemCat");
+        const ncVal = newItemCat.value;
+        newItemCat.innerHTML = cachedCats.map(c => `<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join("");
+        if (ncVal) newItemCat.value = ncVal;
+        else if (cachedCats.find(c => c.slug === "community_growth")) newItemCat.value = "community_growth";
+
+        document.getElementById("tblCats").innerHTML = cachedCats.map(c => `
+          <tr>
+            <td><input type="checkbox" data-cat-en="${esc(c.slug)}" ${c.enabled ? "checked" : ""}></td>
+            <td><strong>${esc(c.name)}</strong><div class="mono" style="font-size:11px;color:#64748b">${esc(c.slug)}</div></td>
+            <td>
+              <select data-cat-mode="${esc(c.slug)}" style="background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:5px;padding:3px;font-size:12px;">
+                <option value="ai_live" ${c.mode === "ai_live" ? "selected" : ""}>ai_live（联网实时）</option>
+                <option value="library" ${c.mode === "library" ? "selected" : ""}>library（文案库直发）</option>
+                <option value="hybrid" ${c.mode === "hybrid" ? "selected" : ""}>hybrid（文案库+AI改写）</option>
+              </select>
+            </td>
+            <td><input type="number" min="0" max="100" data-cat-w="${esc(c.slug)}" value="${c.weight}" style="width:58px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:5px;padding:3px;"></td>
+            <td><input type="number" min="0" max="12" data-cat-min="${esc(c.slug)}" value="${c.min_per_day}" style="width:50px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:5px;padding:3px;"></td>
+            <td><input type="number" min="0" max="12" data-cat-max="${esc(c.slug)}" value="${c.max_per_day}" style="width:50px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:5px;padding:3px;"></td>
+            <td><input type="text" data-cat-tags="${esc(c.slug)}" value="${esc(c.hashtags || '')}" placeholder="不加 #" style="width:150px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:5px;padding:3px;font-size:12px;"></td>
+            <td class="mono">${c.used_today}</td>
+            <td class="mono">${c.active_item_count}/${c.item_count}</td>
+            <td><button data-save-cat="${esc(c.slug)}" style="padding:4px 8px;font-size:12px;">保存</button></td>
+          </tr>
+        `).join("");
+
+        document.querySelectorAll("[data-save-cat]").forEach(btn => {
+          btn.onclick = async () => {
+            const slug = btn.getAttribute("data-save-cat");
+            const payload = {
+              enabled: document.querySelector(`[data-cat-en="${slug}"]`).checked,
+              mode: document.querySelector(`[data-cat-mode="${slug}"]`).value,
+              weight: Number(document.querySelector(`[data-cat-w="${slug}"]`).value || 0),
+              min_per_day: Number(document.querySelector(`[data-cat-min="${slug}"]`).value || 0),
+              max_per_day: Number(document.querySelector(`[data-cat-max="${slug}"]`).value || 0),
+              hashtags: document.querySelector(`[data-cat-tags="${slug}"]`).value.trim(),
+            };
+            await api(`/api/library/categories/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify(payload) });
+            toast(`已保存分类 ${catMap[slug] || slug}`);
+            await loadLibrary();
+          };
+        });
+
+        document.getElementById("tblItems").innerHTML = (d.items || []).map(i => `
+          <tr>
+            <td class="mono">${i.id}</td>
+            <td>${esc(catMap[i.category_slug] || i.category_slug)}</td>
+            <td class="mono">${i.enabled ? "启用" : "停用"}</td>
+            <td class="mono">${i.use_count}</td>
+            <td class="truncate">${esc(i.text)}</td>
+            <td style="white-space:nowrap;">
+              <button data-tog-item="${i.id}" data-cur-en="${i.enabled ? 1 : 0}" style="padding:3px 7px;font-size:12px;">${i.enabled ? "停用" : "启用"}</button>
+              <button data-del-item="${i.id}" style="padding:3px 7px;font-size:12px;border-color:#7f1d1d;color:#fca5a5;">删除</button>
+            </td>
+          </tr>
+        `).join("") || `<tr><td colspan="6" style="color:#64748b">该分类下暂无素材（ai_live 模式可留空）</td></tr>`;
+
+        document.querySelectorAll("[data-tog-item]").forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.getAttribute("data-tog-item");
+            const cur = btn.getAttribute("data-cur-en") === "1";
+            await api(`/api/library/items/${id}`, { method: "PUT", body: JSON.stringify({ enabled: !cur }) });
+            await loadLibrary();
+          };
+        });
+        document.querySelectorAll("[data-del-item]").forEach(btn => {
+          btn.onclick = async () => {
+            if (!confirm("确定删除这条文案素材？")) return;
+            await api(`/api/library/items/${btn.getAttribute("data-del-item")}`, { method: "DELETE" });
+            await loadLibrary();
+          };
+        });
+      } catch (e) {
+        toast("加载文案库失败：" + e.message);
+      }
+    }
+
+    document.getElementById("libFilter").onchange = loadLibrary;
+    document.getElementById("btnSaveMode").onclick = async () => {
+      const mode = document.getElementById("selMode").value;
+      await api("/api/library/mode", { method: "POST", body: JSON.stringify({ mode }) });
+      toast("策略已保存并即时生效：" + mode);
+    };
+    document.getElementById("btnAddItem").onclick = async () => {
+      const category_slug = document.getElementById("newItemCat").value;
+      const text = document.getElementById("newItemText").value.trim();
+      if (!text) return toast("请输入文案内容");
+      await api("/api/library/items", { method: "POST", body: JSON.stringify({ category_slug, text }) });
+      document.getElementById("newItemText").value = "";
+      toast("已添加到文案库");
+      await loadLibrary();
+    };
+
+    async function runPreview(avoidList = []) {
+      const btn = document.getElementById("btnPreview");
+      const btn2 = document.getElementById("btnPreviewAgain");
+      const category_slug = document.getElementById("previewCatSelect").value || "";
+      btn.disabled = true;
+      btn2.disabled = true;
+      toast("正在生成预览（不会发帖）...");
+      try {
+        const r = await api("/api/preview-post", {
+          method: "POST",
+          body: JSON.stringify({ avoid_texts: avoidList, category_slug }),
+        });
+        lastPreview = r;
+        previewHistory = [r.text, ...previewHistory].slice(0, 4);
+        document.getElementById("previewCard").style.display = "block";
+        document.getElementById("previewText").textContent = r.text || "";
+        const catInfo = r.category_name ? `分类: ${r.category_name} | ` : "";
+        const briefInfo = r.brief_date ? `锦报: ${r.brief_date}` : "锦报: 无";
+        const errInfo = (r.errors && r.errors.length) ? ` | 警告: ${r.errors.join(", ")}` : "";
+        document.getElementById("previewMeta").textContent =
+          `${catInfo}来源: ${r.source} | 字数: ${r.chars} | ${briefInfo} | RSS: ${(r.headlines || []).length} 条${errInfo}`;
+        const hlHtml = (r.headlines || []).map(h =>
+          `<li><span class="mono">[${esc(h.source)}]</span> ${esc(h.title)} <span style="color:#64748b">${esc(h.published)}</span></li>`
+        ).join("");
+        document.getElementById("previewHeadlines").innerHTML = hlHtml || "<li>本次为文案库直出，未调用 RSS</li>";
+        toast("预览生成完成（未写入队列、未发帖）");
+      } catch (e) {
+        toast("预览生成失败：" + e.message);
+      } finally {
+        btn.disabled = false;
+        btn2.disabled = false;
+      }
+    }
+
+    document.getElementById("btnPreview").onclick = () => runPreview([]);
+    document.getElementById("btnPreviewAgain").onclick = () => runPreview(previewHistory);
+    document.getElementById("btnPreviewClose").onclick = () => {
+      document.getElementById("previewCard").style.display = "none";
+    };
+    document.getElementById("btnPreviewCopy").onclick = async () => {
+      if (!lastPreview) return;
+      try {
+        await navigator.clipboard.writeText(lastPreview.text);
+        toast("已复制到剪贴板");
+      } catch (_) {
+        toast("复制失败，请手动选中文本复制");
+      }
+    };
+    document.getElementById("btnPreviewEnqueue").onclick = async () => {
+      if (!lastPreview) return;
+      if (!confirm("确定把当前预览文案加入待发队列？（正式模式下会按调度自动发出）")) return;
+      try {
+        const r = await api("/api/enqueue-post", {
+          method: "POST",
+          body: JSON.stringify({
+            text: lastPreview.text,
+            source: lastPreview.source,
+            category_slug: lastPreview.category_slug || "market_brief",
+            category_name: lastPreview.category_name || "",
+          }),
+        });
+        toast(`已加入待发队列 #${r.id}`);
+        await refresh();
+      } catch (e) {
+        toast("入队失败：" + e.message);
+      }
+    };
+
+    document.getElementById("btnGenPost").onclick = async () => {
+      if (!confirm("注意：这会生成一条文案并直接加入待发队列（正式模式下会自动发帖）。只想看效果请点“预览文案（不发帖）”。确定继续？")) return;
+      toast("正在生成并入队...");
+      try {
+        const r = await api("/api/trigger-post", { method: "POST" });
+        toast(`已入队 #${r.id}（来源：${r.source}）`);
+        await refresh();
+      } catch (e) { toast("生成失败：" + e.message); }
+    };
+    document.getElementById("btnHealth").onclick = async () => {
+      toast("正在检查浏览器会话...");
+      try {
+        const r = await api("/api/health");
+        toast(`CDP=${r.connected} auth_token=${r.has_auth_token} handle=@${r.actual_handle || "无"} match=${r.account_match} ${r.error || ""}`);
+      } catch (e) { toast("健康检查失败：" + e.message); }
+    };
+    document.getElementById("btnClearDry").onclick = async () => {
+      try {
+        const r = await api("/api/clear-dry-run", { method: "POST" });
+        toast(`已清空试运行记录：帖子 ${r.posts_deleted}，回关 ${r.follows_deleted}`);
+        await refresh();
+      } catch (e) { toast("清空失败：" + e.message); }
+    };
+
+    let discManualOff = false;
+
+    function renderFollowersSvg(snaps) {
+      const box = document.getElementById("followersChart");
+      if (!snaps || snaps.length < 2) {
+        box.textContent = snaps && snaps.length === 1
+          ? `已记录 1 个粉丝快照：${snaps[0].followers_count}（${fmtTime(snaps[0].captured_at)}），再采集 1 次后绘制趋势线`
+          : "暂无足够粉丝快照曲线数据";
+        return;
+      }
+      const w = 720, h = 92, padX = 24, padY = 16;
+      const vals = snaps.map(s => Number(s.followers_count || 0));
+      const minV = Math.min(...vals), maxV = Math.max(...vals);
+      const span = Math.max(1, maxV - minV);
+      const pts = snaps.map((s, idx) => {
+        const x = padX + (idx / (snaps.length - 1)) * (w - padX * 2);
+        const y = h - padY - ((Number(s.followers_count || 0) - minV) / span) * (h - padY * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      box.innerHTML =
+        `<div style="display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin-bottom:4px;">` +
+        `<span>粉丝曲线（共 ${snaps.length} 个快照）</span>` +
+        `<span>区间 ${minV} → ${maxV}</span></div>` +
+        `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:88px;display:block;">` +
+        `<polyline fill="none" stroke="#2dd4bf" stroke-width="2.2" points="${pts}"/>` +
+        `</svg>`;
+    }
+
+    async function loadAnalytics() {
+      try {
+        const d = await api("/api/analytics?days=14");
+        const delta24 = d.delta_24h == null ? "-" : (d.delta_24h >= 0 ? `+${d.delta_24h}` : String(d.delta_24h));
+        const delta7 = d.delta_7d == null ? "-" : (d.delta_7d >= 0 ? `+${d.delta_7d}` : String(d.delta_7d));
+        document.getElementById("anaMeta").textContent =
+          `当前粉丝: ${d.followers_count == null ? "待采集" : d.followers_count} | 24h净增: ${delta24} | 7d净增: ${delta7} | 已回流帖子: ${d.tracked_posts || 0} | 最近快照: ${fmtTime(d.snapshot_captured_at)}`;
+        renderFollowersSvg(d.snapshots || []);
+
+        const rowFn = x => `<tr><td>${esc(x.label)}</td><td class="mono">${x.count}</td><td class="mono">${x.avg_views}</td><td class="mono">${x.avg_likes}</td><td class="mono">${x.avg_replies}</td><td class="mono">${x.avg_bookmarks}</td><td class="mono">${x.engagement_rate}%</td></tr>`;
+        document.getElementById("tblAnaChannel").innerHTML =
+          (d.by_channel || []).map(rowFn).join("") || `<tr><td colspan="7" style="color:#64748b">暂无指标数据</td></tr>`;
+        document.getElementById("tblAnaCategory").innerHTML =
+          (d.by_category || []).map(rowFn).join("") || `<tr><td colspan="7" style="color:#64748b">暂无指标数据</td></tr>`;
+
+        document.getElementById("tblAnaTop").innerHTML = (d.top_posts || []).map(p => {
+          const pub = p.posted_at
+            ? new Date(p.posted_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
+            : "-";
+          return `<tr><td class="mono">${p.post_id}</td><td class="mono" style="white-space:nowrap;font-size:11.5px;color:#94a3b8">${esc(pub)}</td><td>${esc(p.category_name || p.channel)}</td><td class="mono">${p.views}</td>` +
+            `<td class="mono">${p.likes}/${p.replies}/${p.reposts}/${p.bookmarks}</td><td class="mono">${p.engagement_rate}%</td>` +
+            `<td class="truncate">${esc(p.text)}</td></tr>`;
+        }).join("") || `<tr><td colspan="7" style="color:#64748b">暂无内容回流记录</td></tr>`;
+      } catch (e) {
+        toast("加载效果回流失败：" + e.message);
+      }
+    }
+
+    async function loadDiscovery() {
+      try {
+        const d = await api("/api/discovery");
+        discManualOff = !!d.manual_off;
+        const gate = d.gate || {};
+        const stateText = d.circuit_open
+          ? `已独立熔断至 ${fmtTime(d.pause_until)}`
+          : (d.manual_off ? "已手动暂停" : (d.active ? "运行中" : "待命/受限"));
+        document.getElementById("discSummary").textContent =
+          `状态: ${stateText} | ${gate.message || "无快照"} | 活跃时段: ${d.active_hours || "-"} (${d.in_active_hours ? "时段内" : "非活跃"}) | ` +
+          `今日: 已发 ${d.used_posted_today}/${d.max_per_day} · 队列 ${d.used_queued_today} · 待审 ${d.draft_count} | ` +
+          `冷却剩余: ${d.cooldown_left_seconds || 0}s | 种子蓝V: ${(d.seed_accounts || []).length} 个 | 模式: ${d.require_approval ? "人工审核" : "自动"}`;
+        document.getElementById("btnDiscToggle").textContent = d.manual_off ? "恢复主动获客" : "暂停主动获客";
+
+        const drafts = d.drafts || [];
+        document.getElementById("tblDiscDrafts").innerHTML = drafts.map(p => {
+          const m = p.meta_obj || {};
+          return `<tr>
+            <td class="mono">${p.id}</td>
+            <td class="mono">@${esc(p.target_user)}</td>
+            <td class="mono">赞${m.target_likes || 0}</td>
+            <td class="truncate">${esc(m.target_excerpt || "")}</td>
+            <td class="truncate">${esc(p.text)}</td>
+            <td style="white-space:nowrap;">
+              <button data-disc-approve="${p.id}" class="primary" style="padding:3px 8px;font-size:12px;">通过</button>
+              <button data-disc-dismiss="${p.id}" style="padding:3px 8px;font-size:12px;border-color:#7f1d1d;color:#fca5a5;">丢弃</button>
+            </td>
+          </tr>`;
+        }).join("") || `<tr><td colspan="6" style="color:#64748b">${(d.seed_accounts || []).length ? "暂无待审核的主动获客草稿" : "请先在配置 discovery.seed_accounts 中填入种子蓝V账号"}</td></tr>`;
+
+        document.querySelectorAll("[data-disc-approve]").forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.getAttribute("data-disc-approve");
+            await api(`/api/discovery/drafts/${id}/approve`, { method: "POST" });
+            toast(`已通过草稿 #${id}，进入待发队列`);
+            await Promise.all([loadDiscovery(), refresh()]);
+          };
+        });
+        document.querySelectorAll("[data-disc-dismiss]").forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.getAttribute("data-disc-dismiss");
+            await api(`/api/discovery/drafts/${id}/dismiss`, { method: "POST" });
+            toast(`已丢弃草稿 #${id}`);
+            await Promise.all([loadDiscovery(), refresh()]);
+          };
+        });
+
+        const seeds = d.seed_accounts || [];
+        document.getElementById("seedCountHint").textContent =
+          `（当前 ${seeds.length} 个｜支持 @handle 或 x.com 主页链接，空格/逗号/换行分隔，即时生效）`;
+        document.getElementById("seedChips").innerHTML = seeds.map(h =>
+          `<span class="badge mono" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;">` +
+          `<a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noreferrer" style="color:#93c5fd;text-decoration:none;">@${esc(h)}</a>` +
+          `<button data-del-seed="${esc(h)}" title="移除 @${esc(h)}" style="background:none;border:none;color:#94a3b8;padding:0 2px;font-size:13px;line-height:1;cursor:pointer;">×</button>` +
+          `</span>`
+        ).join("") || `<span style="font-size:12px;color:#64748b;">暂无种子蓝V账号</span>`;
+        document.querySelectorAll("[data-del-seed]").forEach(btn => {
+          btn.onclick = async () => {
+            const h = btn.getAttribute("data-del-seed");
+            if (!confirm(`确定移除种子蓝V @${h}？`)) return;
+            try {
+              await api(`/api/discovery/seeds/${encodeURIComponent(h)}`, { method: "DELETE" });
+              toast(`已移除 @${h}（即时生效）`);
+              await loadDiscovery();
+            } catch (e) { toast("移除失败：" + e.message); }
+          };
+        });
+      } catch (e) {
+        toast("加载主动获客失败：" + e.message);
+      }
+    }
+
+    document.getElementById("btnAnaCollect").onclick = async () => {
+      toast("正在只读采集粉丝快照与帖子指标...");
+      try {
+        const r = await api("/api/analytics/collect", { method: "POST" });
+        toast(`采集完成：更新指标 ${(r.metrics && r.metrics.collected) || 0} 条`);
+        await Promise.all([loadAnalytics(), loadDiscovery(), refresh()]);
+      } catch (e) { toast("采集失败：" + e.message); }
+    };
+    document.getElementById("btnDiscScan").onclick = async () => {
+      toast("正在只读扫描种子蓝V账号...");
+      try {
+        const r = await api("/api/discovery/scan", { method: "POST" });
+        toast(r.ok ? `扫描完成：访问 ${r.scanned || 0} 个，新增 ${r.enqueued || 0} 条` : `未扫描：${r.message || r.reason || ""}`);
+        await Promise.all([loadDiscovery(), refresh()]);
+      } catch (e) { toast("扫描失败：" + e.message); }
+    };
+    document.getElementById("btnDiscToggle").onclick = async () => {
+      try {
+        await api("/api/discovery/toggle", { method: "POST", body: JSON.stringify({ enabled: discManualOff }) });
+        toast(discManualOff ? "已恢复主动获客（仍受粉丝<1000门控约束）" : "已手动暂停主动获客");
+        await loadDiscovery();
+      } catch (e) { toast("切换失败：" + e.message); }
+    };
+    document.getElementById("btnDiscReset").onclick = async () => {
+      try {
+        await api("/api/discovery/reset-breaker", { method: "POST" });
+        toast("已解除主动获客独立熔断");
+        await loadDiscovery();
+      } catch (e) { toast("解除失败：" + e.message); }
+    };
+    document.getElementById("btnAddSeeds").onclick = async () => {
+      const inp = document.getElementById("newSeedInput");
+      const raw = inp.value.trim();
+      if (!raw) return toast("请输入要添加的 @handle 或 X 主页链接");
+      try {
+        const r = await api("/api/discovery/seeds", { method: "POST", body: JSON.stringify({ handles: raw }) });
+        inp.value = "";
+        const addedCnt = (r.added || []).length;
+        toast(addedCnt ? `已新增 ${addedCnt} 个种子蓝V（即时生效）` : "没有新增（可能已存在或格式无效）");
+        await loadDiscovery();
+      } catch (e) { toast("添加失败：" + e.message); }
+    };
+    document.getElementById("newSeedInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") document.getElementById("btnAddSeeds").click();
+    });
+
+    async function loadBriefs() {
+      try {
+        const d = await api("/api/briefs");
+        const sched = (d.schedule_times || []).join(" / ") || "-";
+        const stateStr = d.running ? "正在后台生成中..." : (d.enabled ? "已启用" : "已停用");
+        const latestStr = d.latest
+          ? `最新: ${d.latest.filename}（${d.latest.age_hours}h 前）`
+          : "暂无锦报（点击右侧按钮可立即生成）";
+        const errStr = d.last_error ? ` | 上次错误: ${d.last_error}` : "";
+        document.getElementById("briefSummary").textContent =
+          `状态: ${stateStr} | 自动刷新时段: ${sched} | 有效期: ${d.max_age_hours}h | ${latestStr}${errStr}`;
+        document.getElementById("btnBriefGen").disabled = !!d.running;
+
+        document.getElementById("tblBriefs").innerHTML = (d.briefs || []).map(b =>
+          `<tr>` +
+          `<td class="mono">${esc(b.filename)}</td>` +
+          `<td class="mono">${esc(b.slot || "-")}</td>` +
+          `<td class="mono">${b.age_hours}h</td>` +
+          `<td class="truncate">${esc(b.title)}</td>` +
+          `<td><button data-view-brief="${esc(b.filename)}" style="padding:3px 8px;font-size:12px;">查看</button></td>` +
+          `</tr>`
+        ).join("") || `<tr><td colspan="5" style="color:#64748b">尚无内置市场锦报，点击「立即生成最新锦报」即可产出</td></tr>`;
+
+        document.querySelectorAll("[data-view-brief]").forEach(btn => {
+          btn.onclick = async () => {
+            const fname = btn.getAttribute("data-view-brief");
+            try {
+              const r = await api(`/api/briefs/${encodeURIComponent(fname)}`);
+              const wrap = document.getElementById("briefViewerWrap");
+              wrap.style.display = "block";
+              wrap.open = true;
+              document.getElementById("briefViewerTitle").textContent = `锦报全文：${fname}`;
+              document.getElementById("briefViewerBody").textContent = r.content || "";
+            } catch (e) { toast("读取锦报失败：" + e.message); }
+          };
+        });
+      } catch (e) {
+        toast("加载锦报列表失败：" + e.message);
+      }
+    }
+
+    document.getElementById("btnBriefGen").onclick = async () => {
+      try {
+        const r = await api("/api/briefs/generate", { method: "POST" });
+        toast(r.message || "已启动后台生成最新市场锦报");
+        await loadBriefs();
+      } catch (e) { toast("触发生成失败：" + e.message); }
+    };
+
+    refresh();
+    loadLibrary();
+    loadAnalytics();
+    loadDiscovery();
+    loadBriefs();
+    setInterval(() => { refresh(); loadDiscovery(); loadAnalytics(); loadBriefs(); }, 15000);
+  </script>
+</body>
+</html>

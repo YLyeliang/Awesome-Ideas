@@ -1,0 +1,176 @@
+# X 自动化运营配置示例（复制到 config.me.yaml 后填入目标账号 @handle）
+# 警告：切勿在此文件写入 X 账号密码、Cookie 或 AI API Key。
+
+account: ""           # 目标 X 用户名（不含 @ 也可以），留空时禁止执行任何真实发布/回关/回复
+dry_run: true         # 默认试运行：全流程照跑、只写记录不点按钮；验证稳定后再手动改为 false
+timezone: "Asia/Shanghai"
+tick_seconds: 10
+db_path: "data/operator.db"
+
+browser:
+  cdp_url: "http://127.0.0.1:46360"
+  handle_cache_seconds: 300
+  navigation_timeout_ms: 30000
+  action_timeout_ms: 20000
+
+rate_limit:
+  post_interval_seconds: 120
+  reply_interval_seconds: 30
+  follow_interval_seconds: 45
+  any_action_interval_seconds: 20
+  jitter_min_seconds: 0
+  jitter_max_seconds: 45
+
+autopost:
+  enabled: true
+  max_per_day: 6            # 每日总发帖上限
+  windows_per_day: 6        # 全天切 6 个 4 小时窗口（每窗口最多 1 条，不补发）
+  edge_padding_seconds: 120
+  grace_seconds: 600
+  max_chars: 500
+  hashtags: []              # 全局默认不加 # 标签；特定分类（如蓝V互关增长）在文案库分类里单独配置
+  topics:
+    - "纳斯达克与纳指100走势与市场广度"
+    - "Mag7与AI算力半导体产业链最新动态"
+    - "美联储政策预期与美债收益率变化"
+    - "重点美股财报、指引与估值复盘"
+    - "本周关键宏观日程与交易纪律观察"
+
+news:
+  enabled: true
+  investcool_daily_dir: ""  # 已解耦：不再依赖外部 InvestCool 目录
+  brief_max_age_hours: 16
+  brief_max_chars: 4000
+  rss_cache_seconds: 1200   # RSS 缓存 20 分钟
+  rss_timeout_seconds: 10
+  max_headlines: 10
+  proxy_url: "http://127.0.0.1:20172"
+  rss_feeds:
+    - name: "Yahoo Finance"
+      url: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EIXIC,QQQ,NVDA,MSFT,AAPL,TSLA,GOOG,META,AMZN,MU&region=US&lang=en-US"
+    - name: "CNBC Markets"
+      url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"
+    - name: "CNBC Tech"
+      url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910"
+
+market_brief:
+  enabled: true
+  brief_dir: "data/briefs"                    # 本工程独立管理的实时锦报存储目录
+  schedule_times: ["05:30", "08:00", "20:30"] # 美股刚收盘后 / 隔夜早盘 / 盘前自动生成
+  max_age_hours: 16
+  max_chars: 4000
+  timeout_seconds: 240
+  reasoning_effort: "low"
+  model: ""
+  grace_minutes: 90
+
+follow:
+  enabled: true
+  old_followers_enabled: false   # 硬规则：只回关通知来源的新粉丝
+  max_per_day: 30                # 保守起步
+  daily_total_stop: 500          # 今日主动回关达到该值则停发帖 + 停回关
+  poll_every_seconds: 60
+  reconcile_every_minutes: 0
+  max_per_tick: 2
+  max_attempts: 3
+  retry_backoff_seconds: [600, 1200]
+  circuit_breaker_min_seconds: 3600
+  circuit_breaker_max_seconds: 21600
+  skip_keywords:
+    - "bot"
+    - "airdrop"
+    - "空投"
+    - "返利"
+    - "crypto giveaway"
+    - "free mint"
+    - "dm for promo"
+    - "私信领"
+
+reply:
+  enabled: true
+  max_per_day: 20                # 保守起步
+  max_per_user_per_day: 2
+  max_age_hours: 24
+  min_text_length: 2
+  fallback_scan_every_minutes: 10
+  fallback_recent_posts: 3
+  retry_failed_every_minutes: 15
+  retry_failed_lookback_hours: 6
+  max_retries: 1
+  skip_authors:
+    - "grok"
+  spam_keywords:
+    - "telegram"
+    - "t.me"
+    - "加微信"
+    - "vx:"
+    - "空投"
+    - "airdrop"
+    - "返利"
+    - "带单"
+    - "稳赚"
+    - "whatsapp"
+    - "free crypto"
+    - "dm me"
+    - "click link"
+
+ai:
+  # agy: 调用服务器上已登录的 Antigravity CLI（helium 模型 + 沙盒只读）
+  # codex: 可选 Codex CLI（支持 --search 联网检索）
+  # anthropic: 可选 Anthropic 兼容接口（密钥放 .secrets/ai.env）
+  # template: 仅使用本地模板
+  provider: "agy"
+  agy_bin: "/root/.local/bin/agy"
+  agy_model: "gemini-helium-medium"
+  agy_timeout_seconds: 120
+  agy_workdir: "/tmp/xop-agy-empty"
+  codex_bin: "/root/.nvm/versions/node/v24.14.0/bin/codex"
+  codex_model: ""
+  codex_reasoning_effort: "low"
+  codex_timeout_seconds: 90
+  codex_search: true                # 对齐 InvestCool：发帖时启用 codex --search 实时检索财经新闻
+  codex_search_timeout_seconds: 150 # 实时检索耗时更长，超限自动退回“本地锦报+RSS”不带搜索重试
+  codex_search_for_replies: false   # 回复不走联网检索，保持响应快
+  codex_workdir: "/tmp/xop-codex-empty"
+  proxy_url: "http://127.0.0.1:20172"
+  anthropic_base_url: "https://api.anthropic.com"
+  anthropic_model: "claude-3-5-haiku-latest"
+  anthropic_timeout_seconds: 25
+  secrets_env_file: ".secrets/ai.env"
+
+analytics:
+  enabled: true
+  profile_interval_hours: 4       # 每 4h 只读抓取一次自身粉丝/关注/发帖快照
+  metrics_interval_hours: 4       # 每 4h 只读回抓最近已发帖/回复的互动指标
+  metrics_lookback_hours: 72      # 仅巡检最近 72h 内发布的内容
+  metrics_max_posts_per_run: 12   # 单次最多巡检 12 条，降低访问频率
+
+discovery:
+  enabled: true
+  max_followers_gate: 1000        # 粉丝量 < 1000 时才开启主动获客（无有效快照时自动关闭）
+  snapshot_max_age_hours: 24      # 粉丝快照超过 24h 未更新视为未知，Fail-Closed 关闭主动获客
+  require_approval: true          # 默认人工审核：先入草稿箱，看板点通过才发
+  max_per_day: 5                  # 主动评论独立每日上限（不占用被动回复额度）
+  min_interval_seconds: 1800      # 主动评论独立最小间隔 30 分钟（再叠加随机抖动）
+  scan_every_minutes: 60          # 低频轮询种子蓝V账号
+  active_hours: "08:30-23:30"     # 仅在目标受众活跃时段运行（凌晨禁止主动出击）
+  seed_accounts: []               # 建议填入 15-30 个同领域活跃蓝V handle（不含 @）
+  accounts_per_scan: 3            # 每次扫描只访问 3 个种子账号
+  max_post_age_hours: 6           # 只挑发布 6 小时内的帖子抢前排评论
+  min_likes: 5                    # 最小点赞门槛，过滤无人看的小帖
+  min_views: 0                    # 可选曝光门槛（0 表示不限）
+  author_cooldown_hours: 72       # 同一作者 72h 内最多主动评论 1 次
+  verified_only: true             # 仅评论蓝V认证账号
+  circuit_breaker_seconds: 86400  # 异常/限流后独立熔断 24 小时
+  max_consecutive_failures: 2     # 连续失败 2 次自动触发独立熔断
+
+copy_library:
+  db_path: "data/copy_library.db"      # 独立文案库 SQLite（与 operator.db 解耦）
+  migrate_from_operator_db: true       # 启动时若独立库为空，只读迁移旧 operator.db 中的文案表
+
+web:
+  host: "127.0.0.1"
+  port: 8787
+  base_path: "/xop"
+  token_env: "XOP_WEB_TOKEN"
+  token_file: ".secrets/web_token"

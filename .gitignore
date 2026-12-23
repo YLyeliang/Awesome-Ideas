@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.secrets/
+config.me.yaml
+*.db
+*.db-wal
+*.db-shm
+*.bak-*
+cookies*.json
+docs/server.txt
+.DS_Store

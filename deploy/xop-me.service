@@ -1,0 +1,21 @@
+[Unit]
+Description=X Operator FastAPI Dashboard & Scheduler
+After=network-online.target xop-browser.service
+Wants=xop-browser.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/x-operator
+Environment=HOME=/root
+Environment=XOP_CONFIG=/root/x-operator/config.me.yaml
+Environment=PATH=/root/.local/bin:/root/.nvm/versions/node/v24.14.0/bin:/root/x-operator/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/root/x-operator/.venv/bin/uvicorn xop.main:app --host 127.0.0.1 --port 8787 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=5
+MemoryMax=1024M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
